@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>TizenTube Button</title>
+<style>
+  body { margin: 0; padding: 80px; background: #0f0f0f; color: #fff; font-family: Roboto, Arial, sans-serif; }
+  h1 { font-size: 64px; margin: 0 0 24px; }
+  #switch { display: inline-block; font-size: 40px; padding: 24px 32px; border: 4px solid #fff; border-radius: 16px; }
+  #hint { font-size: 26px; color: #bbb; margin: 16px 0 40px; }
+  #state { font-size: 32px; }
+  #log { font-size: 22px; color: #bbb; white-space: pre-wrap; margin-top: 32px; }
+</style>
+</head>
+<body>
+<h1>TizenTube Button</h1>
+<div id="switch">The remote's YouTube button opens TizenTube: <b id="onoff">…</b></div>
+<div id="hint">Press OK to change, Back to close</div>
+<div id="state">Starting…</div>
+<div id="log"></div>
+<script>
+var SERVICE = 'YtBtnM7Srv.ButtonService';
+try { // installers may give the package another id
+    SERVICE = tizen.application.getCurrentApplication().appInfo.packageId + '.ButtonService';
+} catch (e) { /* keep the default */ }
+var service = null;          // stays referenced: the TV may stop the service otherwise
+var hosts = ['127.0.0.1'];
+var notes = [];
+function el(id) { return document.getElementById(id); }
+
+['WIFI_NETWORK', 'ETHERNET_NETWORK'].forEach(function (type) {
+    try {
+        tizen.systeminfo.getPropertyValue(type, function (n) { if (n.ipAddress) hosts.push(n.ipAddress); }, function () {});
+    } catch (e) { /* not available */ }
+});
+
+function startOldWay() {
+    try {
+        tizen.application.launchAppControl(new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/service'), SERVICE,
+            function () { notes.push('start request accepted'); }, function (e) { notes.push('start failed: ' + e.message); });
+    } catch (e) { notes.push('start failed: ' + e.message); }
+}
+function start(Service) {
+    if (!Service) return startOldWay();
+    try {
+        service = new Service(SERVICE);
+        Promise.resolve(service.start()).then(function () { notes.push('service start: OK'); },
+            function (e) { notes.push('service start: ' + (e && e.message || e)); startOldWay(); });
+    } catch (e) { notes.push('service start: ' + e.message); startOldWay(); }
+}
+
+var host = null, enabled = null, saving = false;
+function ask(method, address, path, body, done) {
+    var x = new XMLHttpRequest();
+    x.open(method, 'http://' + address + ':8199' + path);
+    if (body) x.setRequestHeader('X-TizenTube-Button', '1');
+    x.timeout = 8000;
+    x.onload = function () { var j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* not ours */ } done(x.status === 200 ? j : null); };
+    x.onerror = x.ontimeout = function () { done(null); };
+    x.send(body);
+}
+function check(done) {
+    var list = host ? [host].concat(hosts) : hosts;
+    (function next(i) {
+        if (i >= list.length) return done(null);
+        ask('GET', list[i], '/state', null, function (j) { if (!j) return next(i + 1); host = list[i]; done(j); });
+    })(0);
+}
+function show(on) { enabled = on; el('onoff').textContent = on ? 'On' : 'Off'; el('onoff').style.color = on ? '#5fd068' : '#ff8a80'; }
+function toggle() {
+    if (saving || enabled === null) return;
+    saving = true;
+    ask('POST', host, '/settings', JSON.stringify({ enabled: !enabled }), function (j) {
+        saving = false;
+        if (j) show(j.enabled);
+        el('hint').textContent = !j ? 'That did not work, please try again' : j.stored ? 'Saved. Press OK to change, Back to close' : 'Changed, but it could not be saved and will be lost at the next restart';
+    });
+}
+var asked = false;
+function refresh() {
+    check(function (j) {
+        if (j) {
+            if (!saving) show(j.enabled);
+            el('state').textContent = 'Working. You can close this now.';
+            el('log').textContent = j.text;
+        } else {
+            el('state').textContent = 'Service is not answering yet…';
+            el('log').textContent = notes.join('\n');
+            if (!asked) { asked = true; window.requestStart(); }
+        }
+        setTimeout(refresh, 2000);
+    });
+}
+document.addEventListener('keydown', function (e) {
+    if (e.keyCode === 10009) tizen.application.getCurrentApplication().exit();   // Back
+    if (e.keyCode === 13) toggle();   // OK
+});
+var serviceClass, wantStart = false;
+window.requestStart = function () { wantStart = true; if (serviceClass !== undefined) start(serviceClass); };
+window.serviceClassReady = function (c) { if (serviceClass !== undefined) return; serviceClass = c; if (wantStart) start(c); };
+setTimeout(function () { window.serviceClassReady(null); }, 4000);
+refresh();
+</script>
+<script type="module">
+// Tizen 9 and later start services through this module; older ones don't have it.
+try {
+    const m = await import('wrt:service');
+    window.serviceClassReady(m.Service || (m.default && m.default.Service) || null);
+} catch (e) {
+    window.serviceClassReady(null);
+}
+</script>
+</body>
+</html>

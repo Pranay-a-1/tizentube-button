@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets" id="https://github.com/Pranay-a-1/tizentube-button" version="1.4.0" viewmodes="maximized">
+    <access origin="*" subdomains="true"></access>
+    <tizen:application id="YtBtnM7Srv.YouTubeButton" package="YtBtnM7Srv" required_version="3.0"/>
+    <content src="index.html"/>
+    <feature name="http://tizen.org/feature/screen.size.all"/>
+    <feature name="http://tizen.org/feature/web.service"/>
+    <icon src="icon.png"/>
+    <name>TizenTube Button</name>
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
+    <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+    <tizen:privilege name="http://tizen.org/privilege/application.info"/>
+    <tizen:metadata key="http://samsung.com/tv/metadata/prelaunch.support" value="true"/>
+    <tizen:profile name="tv-samsung"/>
+    <tizen:service id="YtBtnM7Srv.ButtonService" auto-restart="true" on-boot="true">
+        <tizen:content src="service/index.js"/>
+        <tizen:name>ButtonService</tizen:name>
+        <tizen:description>Opens TizenTube when the remote's YouTube button is pressed</tizen:description>
+    </tizen:service>
+    <tizen:setting screen-orientation="landscape" context-menu="enable" background-support="enable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>
