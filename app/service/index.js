@@ -1,6 +1,6 @@
 // TizenTube Button: Samsung hard-codes the remote's YouTube button to its own app, so this
 // background service watches for that app starting and reacts:
-//   TizenTube installed and ready      -> open TizenTube, close Samsung's YouTube
+//   TizenTube installed and ready      -> close Samsung's YouTube, then open TizenTube
 //   TizenTube was here, now removed    -> close Samsung's YouTube (the button does "nothing")
 //   TizenTube never seen on this TV    -> leave YouTube alone
 //   TizenTube still starting after boot-> close Samsung's YouTube, press again later
@@ -14,9 +14,9 @@
     var os = require('os');
     var fs = require('fs');
 
-    var CFG = { rest: 8001, dial: 8080, proxy: 8101, status: 8199, poll: 500, settle: 1000, reclose: 3000, list: 12000, warmup: 15000, clockDelay: 5000, clockRetry: 15000,
+    var CFG = { rest: 8001, dial: 8080, proxy: 8101, status: 8199, poll: 500, settle: 700, quick: 200, reask: 1500, giveUp: 6000, guard: 5000, launch: 20000, reclose: 3000, list: 12000, warmup: 15000, clockDelay: 5000, clockRetry: 15000,
         appear: 10000, bootTime: 300, file: '/home/owner/share/tizentube-button.json' };
-    var VERSION = '1.4.0';
+    var VERSION = '1.4.1';
     var YOUTUBE = '111299001912';
     var CLOCK_ID = 'M7ClockOv1.clock', CLOCK_NAME = 'Overlay Clock';
     var clockId = CLOCK_ID;
@@ -252,18 +252,87 @@
         var began = Date.now();
         function finish(ok, msg) { if (done) return; done = true; clearTimeout(timer); log(msg); cb(ok); }
         function failed(e) { finish(false, 'could not open ' + id + ': ' + (e && (e.name + ' ' + e.message))); }
-        var timer = setTimeout(function () { finish(false, 'could not open ' + id + ': no answer'); }, 6000);
+        var timer = setTimeout(function () { finish(false, 'could not open ' + id + ': no answer'); }, CFG.launch);
         try {
-            tizen.application.launch(id, function () { finish(true, 'opened TizenTube (' + id + ') in ' + (Date.now() - began) + ' ms'); }, failed);
+            tizen.application.launch(id, function () { finish(true, 'TV accepted opening TizenTube (' + id + ') in ' + (Date.now() - began) + ' ms'); }, failed);
         } catch (e) { failed(e); }
     }
 
-    function closeYouTube(cb) {
+    function askClose(cb) {
         request('DELETE', host, CFG.rest, YT_PATH, function (e, status) {
             log('close YouTube: ' + (e ? e.message : 'HTTP ' + status));
+            cb();
+        });
+    }
+
+    function closeYouTube(cb) {
+        askClose(function () {
             mode = 'closed';
             closedAt = Date.now();
             cb();
+        });
+    }
+
+    // cb(true) once YouTube has stayed closed for a moment, cb(false) if the TV won't close it.
+    // It can need several requests while YouTube is still loading.
+    function closeUntilGone(cb) {
+        var began = Date.now(), askedAt = 0, goneAt = 0;
+        (function check() {
+            youtubeState(function (err, running) {
+                var now = Date.now();
+                if (!err && !running) {
+                    if (!goneAt) goneAt = now;
+                    if (now - goneAt >= CFG.settle) return cb(true);
+                } else {
+                    goneAt = 0;
+                    if (now - began > CFG.giveUp) return cb(false);
+                    if (!err && now - askedAt >= CFG.reask) {
+                        askedAt = now;
+                        return askClose(function () { setTimeout(check, CFG.quick); });
+                    }
+                }
+                setTimeout(check, CFG.quick);
+            });
+        })();
+    }
+
+    // For a few seconds after TizenTube opened: did YouTube come back on top of it?
+    function youtubeReturns(cb) {
+        var until = Date.now() + CFG.guard;
+        (function check() {
+            youtubeState(function (err, running) {
+                if (!err && running) return cb(true);
+                if (Date.now() > until) return cb(false);
+                setTimeout(check, CFG.quick);
+            });
+        })();
+    }
+
+    // YouTube has to be gone before TizenTube opens. Otherwise it can finish loading on top of
+    // TizenTube, and closing it then leaves the home screen showing.
+    function switchTo(id, triesLeft, cb) {
+        closeUntilGone(function (gone) {
+            // Better on top of YouTube than not at all, on a TV that won't close it.
+            if (!gone) log('YouTube does not close: opening TizenTube over it');
+            openTizenTube(id, function (ok) {
+                if (!ok) {
+                    knownId = null;
+                    if (triesLeft <= 1) { log('press again to retry'); return cb(gone); }
+                    return searchApps(function (state, newId) {   // the remembered id may be out of date
+                        if (state === 'yes' && newId !== id) return switchTo(newId, 1, cb);
+                        log('press again to retry');
+                        cb(gone);
+                    });
+                }
+                if (!gone) return cb(false);
+                youtubeReturns(function (back) {
+                    if (!back) return cb(true);
+                    // Left running, it could hide the next press.
+                    if (triesLeft <= 1) { log('YouTube keeps coming back: press again to retry'); return closeUntilGone(cb); }
+                    log('YouTube came back: switching again');
+                    switchTo(id, triesLeft - 1, cb);
+                });
+            });
         });
     }
 
@@ -272,31 +341,22 @@
         mode = 'handling';
         closeTries = 0;
         function cb() { if (mode === 'handling') mode = 'left'; done(); }
-        attempt(true);
-        function attempt(mayRetry) {
-            findTizenTube(function (installed, id) {
-                if (installed === 'unknown') { log('TizenTube seems installed but was not found: leaving YouTube alone'); return cb(); }
-                if (installed === 'no') {
-                    if (!saved.tizenTube) { log('TizenTube is not installed: leaving YouTube alone'); return cb(); }
-                    log('TizenTube was removed: button does nothing');
-                    return closeYouTube(cb);
-                }
-                proxyReady(function (ready) {
-                    // The older TizenTube build has no proxy, so this only counts shortly after power-on.
-                    if (!ready && os.uptime() < CFG.bootTime) { log('TizenTube is not ready: press again in a minute'); return closeYouTube(cb); }
-                    openTizenTube(id, function (ok) {
-                        if (ok) return setTimeout(function () { closeYouTube(cb); }, CFG.settle);
-                        knownId = null;
-                        if (!mayRetry) { log('leaving YouTube alone'); return cb(); }
-                        searchApps(function (state, newId) {   // the remembered id may be out of date
-                            if (state === 'yes' && newId !== id) return attempt(false);
-                            log('leaving YouTube alone');
-                            cb();
-                        });
-                    });
+        findTizenTube(function (installed, id) {
+            if (installed === 'unknown') { log('TizenTube seems installed but was not found: leaving YouTube alone'); return cb(); }
+            if (installed === 'no') {
+                if (!saved.tizenTube) { log('TizenTube is not installed: leaving YouTube alone'); return cb(); }
+                log('TizenTube was removed: button does nothing');
+                return closeYouTube(cb);
+            }
+            proxyReady(function (ready) {
+                // The older TizenTube build has no proxy, so this only counts shortly after power-on.
+                if (!ready && os.uptime() < CFG.bootTime) { log('TizenTube is not ready: press again in a minute'); return closeYouTube(cb); }
+                switchTo(id, 3, function (gone) {
+                    if (gone) mode = 'idle';   // YouTube running from here on is a new press
+                    cb();
                 });
             });
-        }
+        });
     }
 
     function poll() {

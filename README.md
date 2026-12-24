@@ -14,8 +14,9 @@ I use TizenTube on a Samsung Smart Monitor M7, mainly to get rid of Shorts. The 
 
 | Situation | Result |
 |---|---|
-| TizenTube is installed | YouTube shows for a few seconds, then TizenTube opens and YouTube is closed |
+| TizenTube is installed | YouTube is closed, then TizenTube opens. You may see the YouTube logo and the home screen for a few seconds |
 | TizenTube is still starting, just after power-on | YouTube is closed; press again a little later |
+| TizenTube doesn't open | YouTube is closed; press again |
 | TizenTube was installed and you removed it | YouTube is closed, so the button does nothing |
 | TizenTube was never installed | YouTube opens as normal |
 | The switch in the app is off | YouTube opens as normal |
@@ -30,19 +31,26 @@ After a power cut it starts by itself. On my monitor that takes about a minute a
 
 ## Tested on
 
-**Version 1.4.0 has not been tried on a TV yet**, only in a simulated one. The version before it (1.3.1) works on my 43" Samsung Smart Monitor M7 from 2025 (LS43FM700UWXXL) with TizenTube Cobalt 2.1.1, including after a power cut. New since then, so only simulated: the on/off switch, remembering TizenTube, ignoring YouTube started in the background, and what happens when TizenTube is missing.
+**Version 1.4.1 has not been tried on a TV yet**, only in a simulated one. The version I use myself (1.3.3) switches from YouTube to TizenTube in the same way. It works with the real remote on my 43" Samsung Smart Monitor M7 from 2025 (LS43FM700UWXXL) with TizenTube Cobalt 2.1.1, both from the home screen and from inside TizenTube.
+
+Only simulated so far: the on/off switch, remembering TizenTube, ignoring YouTube started in the background, what happens when TizenTube is missing, and TVs that won't close YouTube.
 
 If you try it, please open an issue and say which model you have and whether it worked.
 
 ## Known limits
 
-- You see the original YouTube for a few seconds. The button itself can't be remapped without root, so the app reacts to YouTube starting.
+- You may see the YouTube logo, then the home screen, for a few seconds before TizenTube opens. The button itself can't be remapped without root, so the app reacts to YouTube starting.
 - While Overlay Clock is showing, the TV reports every app as "not visible". The app then can't tell a button press from YouTube being started in the background, which [some TVs do](https://github.com/reisxd/TizenTube/pull/770). If TizenTube ever opens by itself, please open an issue with the log.
 - Opening Samsung's YouTube in any other way, such as from its icon or by casting to it, also switches to TizenTube. Turn the switch off when you want the original app.
 
+## Changes
+
+- **1.4.1**: fixed the button sometimes ending on the home screen. TizenTube used to open first, and a YouTube that loaded slowly came up over it; closing YouTube then left the home screen. YouTube is now closed first. Also fixed: if TizenTube took more than 6 seconds to open, later presses could be ignored.
+- **1.4.0**: first public version.
+
 ## How it works
 
-A small background service asks the TV's own local API (port 8001) twice a second whether YouTube is running. When it starts, the service opens TizenTube with `tizen.application.launch` and closes YouTube through the same API.
+A small background service asks the TV's own local API (port 8001) twice a second whether YouTube is running. When it starts, the service closes YouTube through the same API, waits until it is gone, then opens TizenTube with `tizen.application.launch`. If the TV won't close YouTube, TizenTube opens over it after about 6 seconds.
 
 The service talks only to the TV itself and sends nothing to the internet. It has a read-only log at `http://<TV IP>:8199/status`, which anyone on your network can open. The switch can only be changed from the TV.
 
